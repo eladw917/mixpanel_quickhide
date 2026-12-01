@@ -414,6 +414,10 @@ function setupEventListeners() {
             await loadTimelineData();
             loadMoreEventsBtn.disabled = false;
           }, 1500);
+        } else if (response && response.error && response.error !== 'Show more button not found') {
+          console.error('[Popup] Show more failed:', response.error);
+          loadMoreEventsBtn.textContent = originalText;
+          loadMoreEventsBtn.disabled = false;
         } else {
           try {
             const earliestResponse = await chrome.tabs.sendMessage(currentTab.id, {
