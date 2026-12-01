@@ -5,6 +5,13 @@ All notable changes to the Mixpanel Activity Navigator extension will be documen
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-01
+
+### Fixed
+- Timeline **Load more** now finds the "Show more" button outside `profile-activity`
+- Popup shows "All events loaded" only when the button is genuinely not found
+- Content script stops cleanly when the extension context is invalidated
+
 ## [1.4.0] - 2026-08-16
 
 ### Added
