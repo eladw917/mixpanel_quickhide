@@ -7,6 +7,19 @@ if (window.__mixpanelActivityNavLoaded) {
 } else {
 window.__mixpanelActivityNavLoaded = true;
 
+function isExtensionContextValid() {
+  try {
+    return Boolean(chrome?.runtime?.id);
+  } catch (error) {
+    return false;
+  }
+}
+
+function isContextInvalidatedError(error) {
+  const message = String(error?.message || error || '');
+  return message.includes('Extension context invalidated');
+}
+
 // Track whether MutationObserver is already running
 let observerActive = false;
 
@@ -89,15 +102,20 @@ function setSidebarViewMode(targetMode) {
 let badgeUpdateScheduled = false;
 
 function pushBadgeStateToBackground() {
+  if (!isExtensionContextValid()) return;
   const active = getSidebarViewMode() !== 'none';
   try {
-    chrome.runtime.sendMessage({ action: 'setBadgeActive', active });
+    const result = chrome.runtime.sendMessage({ action: 'setBadgeActive', active });
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => {});
+    }
   } catch (error) {
     // Ignore if extension context is temporarily unavailable.
   }
 }
 
 function scheduleBadgeStateUpdate() {
+  if (!isExtensionContextValid()) return;
   if (badgeUpdateScheduled) return;
   badgeUpdateScheduled = true;
   setTimeout(() => {
@@ -149,17 +167,23 @@ function extractHiddenEvents() {
 // Function to save discovered events to storage
 async function saveDiscoveredEvents(events) {
   if (events.length === 0) return;
+  if (!isExtensionContextValid()) return;
 
-  const result = await chrome.storage.local.get(['hiddenEvents']);
-  const existingEvents = result.hiddenEvents || [];
+  try {
+    const result = await chrome.storage.local.get(['hiddenEvents']);
+    const existingEvents = result.hiddenEvents || [];
 
-  const newEvents = events.filter(event => !existingEvents.includes(event));
+    const newEvents = events.filter(event => !existingEvents.includes(event));
 
-  if (newEvents.length === 0) return;
+    if (newEvents.length === 0) return;
 
-  const mergedEvents = [...new Set([...existingEvents, ...events])];
+    const mergedEvents = [...new Set([...existingEvents, ...events])];
 
-  await chrome.storage.local.set({ hiddenEvents: mergedEvents });
+    await chrome.storage.local.set({ hiddenEvents: mergedEvents });
+  } catch (error) {
+    if (isContextInvalidatedError(error)) return;
+    console.error('[Mixpanel Activity Navigator] Error saving discovered events:', error);
+  }
 }
 
 // Function to parse properties from DOM
@@ -204,25 +228,31 @@ async function saveDiscoveredProperties(properties, displayNames) {
   const propertyNames = Object.keys(properties);
 
   if (propertyNames.length === 0) return;
+  if (!isExtensionContextValid()) return;
 
-  const result = await chrome.storage.local.get(['discoveredProperties', 'propertyDisplayNames']);
-  const existingProperties = result.discoveredProperties || [];
-  const existingDisplayNames = result.propertyDisplayNames || {};
+  try {
+    const result = await chrome.storage.local.get(['discoveredProperties', 'propertyDisplayNames']);
+    const existingProperties = result.discoveredProperties || [];
+    const existingDisplayNames = result.propertyDisplayNames || {};
 
-  const mergedProperties = [...new Set([...existingProperties, ...propertyNames])];
+    const mergedProperties = [...new Set([...existingProperties, ...propertyNames])];
 
-  // Merge display names
-  const mergedDisplayNames = { ...existingDisplayNames, ...displayNames };
+    // Merge display names
+    const mergedDisplayNames = { ...existingDisplayNames, ...displayNames };
 
-  const hasNewProperties = mergedProperties.length !== existingProperties.length;
-  const hasNewDisplayNames = Object.keys(mergedDisplayNames).length !== Object.keys(existingDisplayNames).length
-    || JSON.stringify(mergedDisplayNames) !== JSON.stringify(existingDisplayNames);
+    const hasNewProperties = mergedProperties.length !== existingProperties.length;
+    const hasNewDisplayNames = Object.keys(mergedDisplayNames).length !== Object.keys(existingDisplayNames).length
+      || JSON.stringify(mergedDisplayNames) !== JSON.stringify(existingDisplayNames);
 
-  if (hasNewProperties || hasNewDisplayNames) {
-    await chrome.storage.local.set({
-      discoveredProperties: mergedProperties,
-      propertyDisplayNames: mergedDisplayNames
-    });
+    if (hasNewProperties || hasNewDisplayNames) {
+      await chrome.storage.local.set({
+        discoveredProperties: mergedProperties,
+        propertyDisplayNames: mergedDisplayNames
+      });
+    }
+  } catch (error) {
+    if (isContextInvalidatedError(error)) return;
+    console.error('[Mixpanel Activity Navigator] Error saving discovered properties:', error);
   }
 }
 
@@ -463,17 +493,20 @@ function checkAndParseProperties() {
 // Click the "Show more" button
 function clickShowMoreButton() {
   try {
-    const profileActivity = document.querySelector('profile-activity');
-    if (!profileActivity) {
+    const visibleFeed = Array.from(document.querySelectorAll('profile-activity')).find(isElementVisible);
+    if (!visibleFeed) {
       return { success: false, error: 'Activity feed not found' };
     }
 
-    const buttons = profileActivity.querySelectorAll('mp-button');
-    for (const button of buttons) {
-      if (button.textContent.trim() === 'Show more') {
-        button.click();
-        return { success: true };
-      }
+    // The button can sit outside profile-activity, so search the whole sidebar.
+    const scope = visibleFeed.closest('profile-sidebar') || document;
+    const labels = scope.querySelectorAll('.mp-button-content-text');
+    for (const label of labels) {
+      if (label.textContent.trim() !== 'Show more') continue;
+      const target = label.closest('mp-button, button') || label;
+      if (!isElementVisible(target)) continue;
+      target.click();
+      return { success: true };
     }
 
     return { success: false, error: 'Show more button not found' };
@@ -961,6 +994,7 @@ window.addEventListener('popstate', () => {
 // Also monitor for URL changes via polling (catches pushState that doesn't fire popstate)
 let lastURL = window.location.href;
 setInterval(() => {
+  if (!isExtensionContextValid()) return;
   if (window.location.href !== lastURL) {
     lastURL = window.location.href;
     initIfOnActivityFeed();
@@ -971,6 +1005,7 @@ setInterval(() => {
 // Watch for sidebar feed appearing dynamically (e.g., when user opens sidebar on report page)
 let feedDetectedBefore = false;
 const feedObserver = new MutationObserver(() => {
+  if (!isExtensionContextValid()) return;
   const feedNow = isOnActivityFeedPage() || isOnPropertiesPanel();
   if (feedNow && !feedDetectedBefore) {
     feedDetectedBefore = true;
